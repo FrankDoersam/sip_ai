@@ -81,9 +81,12 @@ from pipecat.transports.sip.transport import SIPParams
 from pipecat.workers.runner import WorkerRunner
 
 
+GREETING = "Willkommen bei der Grundstücksgemeinschaft Dörsam. Wie kann ich Ihnen helfen? Wir notieren den Grund Ihres Anrufs und rufen Sie zu einem späteren Zeitpunkt zurück."
+
+
 def system_prompt():
     path = ROOT / AGENT.get("system_prompt_file", "config/system_prompt.txt")
-    return path.read_text(encoding="utf-8").strip()
+    return path.read_text(encoding="utf-8").strip() + "\n" + (\n        "Du bist die Telefonannahme der Grundstücksgemeinschaft Dörsam. "\n        "Die erste Ansage muss exakt dem vorgegebenen Begrüßungstext entsprechen. "\n        "Keine zusätzlichen Worte vor oder nach der Ansage. Danach warte auf den Anrufer. "\n        "Erfinde keine bestätigte Speicherung oder Weiterleitung von Nachrichten."\n    )
 
 
 async def bot(args: RunnerArguments):
@@ -126,10 +129,11 @@ async def bot(args: RunnerArguments):
     await runner.add_workers(worker)
 
     call_started = None
+    registration_started = time.monotonic()
 
     @transport.event_handler("on_dialin_ready")
     async def registered(transport, aor):
-        logger.info("SIP REGISTER OK – authentication successful; waiting for calls: {}", aor)
+        logger.info("SIP REGISTER OK – authentication successful; waiting for calls: {} (pipeline preparation + registration {:.2f}s)", aor, time.monotonic() - registration_started)
 
     @transport.event_handler("on_call_state_updated")
     async def call_state(transport, state):
@@ -140,7 +144,10 @@ async def bot(args: RunnerArguments):
 
     @transport.event_handler("on_dialin_connected")
     async def answered(transport, data):
-        logger.info("SIP ANSWERED – RTP media received")
+        logger.info("SIP INCOMING CALL ANSWERED – RTP media received")
+        info = transport.connection.audio_info()
+        if info is not None:
+            logger.info("SIP negotiated audio: {}", info)
 
     @transport.event_handler("on_call_quality_stats")
     async def quality(transport, stats):
@@ -156,7 +163,11 @@ async def bot(args: RunnerArguments):
 
     @transport.event_handler("on_dialin_stopped")
     async def stopped(transport, data):
-        logger.info("SIP HANGUP: reason={}", data.get("reason", "unknown") if isinstance(data, dict) else data)
+        reason = data.get("reason", "unknown") if isinstance(data, dict) else str(data)
+        if "cause=16" in reason:
+            logger.info("SIP HANGUP: normal call clearing (Q.850 cause 16)")
+        else:
+            logger.info("SIP HANGUP: reason={}", reason)
 
     @transport.event_handler("on_client_connected")
     async def connected(transport, client):
@@ -165,7 +176,7 @@ async def bot(args: RunnerArguments):
         logger.info("SIP call connected – requesting Gemini greeting; model={} voice={}", CONFIG["gemini"].get("model") or "Pipecat default", CONFIG["gemini"].get("voice", "Kore"))
         context.add_message({
             "role": "developer",
-            "content": "Begrüße den Anrufer kurz und freundlich auf Deutsch.",
+            "content": "Sprich jetzt ausschließlich diesen Text wortgetreu auf Deutsch, ohne Zusätze. Danach warte: " + GREETING,
         })
         await worker.queue_frames([LLMRunFrame()])
 
