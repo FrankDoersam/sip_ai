@@ -1,7 +1,6 @@
 {
   "sip": {
     "host": "192.168.178.1",
-    "port": 5060,
     "username": "SIP_BENUTZERNAME",
     "password": "SIP_PASSWORT",
     "transport": "udp",
