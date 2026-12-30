@@ -25,6 +25,7 @@
     "native_log_level": "warning",
     "log_rotation": "10 MB",
     "log_retention": "7 days",
-    "greeting_delay_ms": 350
+    "greeting_delay_ms": 500,
+    "greeting_preroll_ms": 200
   }
 }
