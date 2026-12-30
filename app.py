@@ -1,5 +1,7 @@
 """FRITZ!Box SIP to Gemini Live using native Pipecat/baresip (no custom RTP)."""
+import asyncio
 import json
+import signal
 import os
 import sys
 import time
@@ -89,7 +91,7 @@ def system_prompt():
     return path.read_text(encoding="utf-8").strip() + "\n" + (\n        "Du bist die Telefonannahme der Grundstücksgemeinschaft Dörsam. "\n        "Die erste Ansage muss exakt dem vorgegebenen Begrüßungstext entsprechen. "\n        "Keine zusätzlichen Worte vor oder nach der Ansage. Danach warte auf den Anrufer. "\n        "Erfinde keine bestätigte Speicherung oder Weiterleitung von Nachrichten."\n    )
 
 
-async def bot(args: RunnerArguments):
+async def bot(args: RunnerArguments, stop_event=None, previous_end=None):
     configure_logging()
     logger.info("SIP REGISTER starting: {}@{} transport={}", CONFIG["sip"]["username"], CONFIG["sip"]["host"], CONFIG["sip"].get("transport", "udp"))
     transport = await create_transport(
@@ -129,11 +131,15 @@ async def bot(args: RunnerArguments):
     await runner.add_workers(worker)
 
     call_started = None
+    call_ended = None
     registration_started = time.monotonic()
 
     @transport.event_handler("on_dialin_ready")
     async def registered(transport, aor):
         logger.info("SIP REGISTER OK – authentication successful; waiting for calls: {} (pipeline preparation + registration {:.2f}s)", aor, time.monotonic() - registration_started)
+
+        if previous_end is not None:
+            logger.info("SIP REARM TIME: {:.3f}s since previous hangup", time.monotonic() - previous_end)
 
     @transport.event_handler("on_call_state_updated")
     async def call_state(transport, state):
@@ -182,6 +188,8 @@ async def bot(args: RunnerArguments):
 
     @transport.event_handler("on_client_disconnected")
     async def disconnected(transport, client):
+        nonlocal call_ended
+        call_ended = time.monotonic()
         logger.info("SIP call ended; duration={}s", round(time.monotonic() - call_started, 1) if call_started is not None else "unknown")
         await runner.cancel()
 
@@ -191,13 +199,54 @@ async def bot(args: RunnerArguments):
         await runner.cancel()
 
     logger.info("SIP pipeline starting")
+    async def stop_when_requested():
+        await stop_event.wait()
+        await runner.cancel()
+
+    stopper = asyncio.create_task(stop_when_requested()) if stop_event is not None else None
     try:
         await runner.run()
     finally:
+        if stopper is not None:
+            stopper.cancel()
+            await asyncio.gather(stopper, return_exceptions=True)
         logger.info("SIP pipeline stopped")
-        logger.complete()
+        await logger.complete()
+    return call_ended
+
+
+async def serve():
+    from pipecat.runner.sip import SIPClientConfig, sip_runner_arguments
+
+    stop = asyncio.Event()
+    loop = asyncio.get_running_loop()
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        loop.add_signal_handler(sig, stop.set)
+    account = SIPClientConfig(
+        user=os.environ["SIP_USER"], password=os.environ["SIP_PASS"],
+        domain=os.environ["SIP_DOMAIN"], transport=os.environ["SIP_TRANSPORT"],
+    )
+    previous_end = None
+    while not stop.is_set():
+        args = sip_runner_arguments(account)
+        args.handle_sigint = False
+        args.handle_sigterm = False
+        args.pipeline_idle_timeout_secs = None
+        try:
+            previous_end = await bot(args, stop, previous_end)
+            delay = 0 if previous_end is not None else 2
+        except Exception as exc:
+            logger.error("SIP session failed: {}; retrying in 3s", type(exc).__name__)
+            previous_end = None
+            delay = 3
+        if delay and not stop.is_set():
+            try:
+                await asyncio.wait_for(stop.wait(), timeout=delay)
+            except asyncio.TimeoutError:
+                pass
+    logger.info("SIP service stopped")
+    await logger.complete()
 
 
 if __name__ == "__main__":
-    from pipecat.runner.run import main
-    main()
+    asyncio.run(serve())
