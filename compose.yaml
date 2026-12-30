@@ -1,0 +1,11 @@
+services:
+  sip-ai:
+    build: .
+    container_name: sip-ai
+    restart: unless-stopped
+    network_mode: host
+    volumes:
+      - ./config:/app/config:ro
+      - ./logs:/app/logs
+    environment:
+      TZ: Europe/Berlin

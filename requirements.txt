@@ -1,0 +1,3 @@
+# Official Pipecat SIP/baresip + Gemini Live dependencies
+pipecat-ai[sip,google,runner]>=1.19.0,<2
+loguru>=0.7,<1

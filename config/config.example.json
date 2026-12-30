@@ -1,0 +1,30 @@
+{
+  "sip": {
+    "host": "192.168.178.1",
+    "port": 5060,
+    "username": "SIP_BENUTZERNAME",
+    "password": "SIP_PASSWORT",
+    "transport": "udp",
+    "registration_interval": 240,
+    "codecs": [
+      "G722/16000/1",
+      "PCMA/8000/1",
+      "PCMU/8000/1"
+    ],
+    "jitter_buffer": "adaptive:40-200",
+    "rtp_timeout": 30,
+    "stun_server": "off"
+  },
+  "gemini": {
+    "api_key": "GOOGLE_API_KEY",
+    "model": "",
+    "voice": "Kore"
+  },
+  "agent": {
+    "system_prompt_file": "config/system_prompt.txt",
+    "log_level": "INFO",
+    "native_log_level": "warning",
+    "log_rotation": "10 MB",
+    "log_retention": "7 days"
+  }
+}

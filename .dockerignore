@@ -1,0 +1,9 @@
+.git
+.github
+.venv
+__pycache__
+*.pyc
+logs
+config/config.json
+config/*.local.json
+.env
