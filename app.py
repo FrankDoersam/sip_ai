@@ -88,7 +88,12 @@ GREETING = "Willkommen bei der Grundstücksgemeinschaft Dörsam. Wie kann ich Ih
 
 def system_prompt():
     path = ROOT / AGENT.get("system_prompt_file", "config/system_prompt.txt")
-    return path.read_text(encoding="utf-8").strip() + "\n" + (\n        "Du bist die Telefonannahme der Grundstücksgemeinschaft Dörsam. "\n        "Die erste Ansage muss exakt dem vorgegebenen Begrüßungstext entsprechen. "\n        "Keine zusätzlichen Worte vor oder nach der Ansage. Danach warte auf den Anrufer. "\n        "Erfinde keine bestätigte Speicherung oder Weiterleitung von Nachrichten."\n    )
+    return path.read_text(encoding="utf-8").strip() + chr(10) + (
+        "Du bist die Telefonannahme der Grundstücksgemeinschaft Dörsam. "
+        "Die erste Ansage muss exakt dem vorgegebenen Begrüßungstext entsprechen. "
+        "Keine zusätzlichen Worte vor oder nach der Ansage. Danach warte auf den Anrufer. "
+        "Erfinde keine bestätigte Speicherung oder Weiterleitung von Nachrichten."
+    )
 
 
 async def bot(args: RunnerArguments, stop_event=None, previous_end=None):
