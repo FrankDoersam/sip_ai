@@ -71,7 +71,7 @@ configure_logging()
 logger.info("SIP agent boot: registrar={} username={} (secrets hidden)",
             CONFIG["sip"]["host"], CONFIG["sip"]["username"])
 
-from pipecat.frames.frames import LLMRunFrame
+from pipecat.frames.frames import LLMRunFrame, OutputAudioRawFrame
 from pipecat.pipeline.pipeline import Pipeline
 from pipecat.pipeline.worker import PipelineWorker, ProcessorUnusablePolicy
 from pipecat.processors.aggregators.llm_context import LLMContext
@@ -106,7 +106,7 @@ async def bot(args: RunnerArguments, stop_event=None, previous_end=None):
         {"sip": lambda: SIPParams(
             audio_in_enabled=True,
             audio_out_enabled=True,
-            audio_out_sample_rate=16000,
+            audio_out_sample_rate=24000,
             auto_answer=True,
         )},
     )
@@ -187,9 +187,18 @@ async def bot(args: RunnerArguments, stop_event=None, previous_end=None):
         nonlocal call_started
         call_started = time.monotonic()
         logger.info("SIP call connected – requesting Gemini greeting; model={} voice={}", CONFIG["gemini"].get("model") or "Pipecat default", CONFIG["gemini"].get("voice", "Sulafat"))
-        delay = max(0, min(2000, int(AGENT.get("greeting_delay_ms", 350))))
-        logger.info("SIP greeting audio warmup: {} ms", delay)
+        delay = max(0, min(2000, int(AGENT.get("greeting_delay_ms", 500))))
+        pre_roll = max(0, min(1000, int(AGENT.get("greeting_preroll_ms", 200))))
+        logger.info("SIP greeting audio warmup: {} ms wait, {} ms PCM silence", delay, pre_roll)
         await asyncio.sleep(delay / 1000)
+        if call_ended is not None or (stop_event is not None and stop_event.is_set()):
+            return
+        if pre_roll:
+            await transport.output().send_audio(OutputAudioRawFrame(
+                audio=bytes(24000 * 2 * pre_roll // 1000),
+                sample_rate=24000, num_channels=1,
+            ))
+            await asyncio.sleep(pre_roll / 1000)
         if call_ended is not None or (stop_event is not None and stop_event.is_set()):
             return
         context.add_message({
