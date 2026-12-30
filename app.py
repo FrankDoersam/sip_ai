@@ -2,6 +2,7 @@
 import json
 import os
 import sys
+import time
 from pathlib import Path
 
 from loguru import logger
@@ -36,6 +37,7 @@ def load_config():
         "SIP_NATIVE_LOG_LEVEL": cfg.get("agent", {}).get("native_log_level", "warning"),
         "GOOGLE_API_KEY": ai["api_key"],
     }
+    env["SIP_TRACE"] = "0"
     # The runner reads the environment; never print passwords or tokens.
     for key, value in env.items():
         if value is not None and value != "":
@@ -47,20 +49,25 @@ CONFIG = load_config()
 AGENT = CONFIG.get("agent", {})
 LOG_DIR = ROOT / "logs"
 LOG_DIR.mkdir(exist_ok=True)
-logger.remove()
-logger.add(sys.stderr, level=AGENT.get("log_level", "INFO"))
-logger.add(
-    LOG_DIR / "sip-ai.log",
-    rotation=AGENT.get("log_rotation", "10 MB"),
-    retention=AGENT.get("log_retention", "7 days"),
-    level=AGENT.get("log_level", "INFO"),
-    enqueue=True,
-)
-logger.info(
-    "SIP agent boot: registrar={} username={} (secrets hidden)",
-    CONFIG["sip"]["host"],
-    CONFIG["sip"]["username"],
-)
+def configure_logging():
+    # Pipecat's CLI replaces Loguru sinks in main(); restore them inside bot().
+    logger.remove()
+    level = AGENT.get("log_level", "INFO")
+    logger.add(sys.stderr, level=level, diagnose=False, backtrace=False)
+    logger.add(
+        LOG_DIR / "sip-ai.log",
+        rotation=AGENT.get("log_rotation", "10 MB"),
+        retention=AGENT.get("log_retention", "7 days"),
+        level=level,
+        enqueue=True,
+        diagnose=False,
+        backtrace=False,
+    )
+
+
+configure_logging()
+logger.info("SIP agent boot: registrar={} username={} (secrets hidden)",
+            CONFIG["sip"]["host"], CONFIG["sip"]["username"])
 
 from pipecat.frames.frames import LLMRunFrame
 from pipecat.pipeline.pipeline import Pipeline
@@ -80,6 +87,8 @@ def system_prompt():
 
 
 async def bot(args: RunnerArguments):
+    configure_logging()
+    logger.info("SIP REGISTER starting: {}@{} transport={}", CONFIG["sip"]["username"], CONFIG["sip"]["host"], CONFIG["sip"].get("transport", "udp"))
     transport = await create_transport(
         args,
         {"sip": lambda: SIPParams(
@@ -116,9 +125,44 @@ async def bot(args: RunnerArguments):
     runner = WorkerRunner(handle_sigint=args.handle_sigint)
     await runner.add_workers(worker)
 
+    call_started = None
+
+    @transport.event_handler("on_dialin_ready")
+    async def registered(transport, aor):
+        logger.info("SIP REGISTER OK – authentication successful; waiting for calls: {}", aor)
+
+    @transport.event_handler("on_call_state_updated")
+    async def call_state(transport, state):
+        if state == "ringing":
+            logger.info("SIP INCOMING CALL – INVITE / ringing")
+        else:
+            logger.info("SIP call state: {}", state)
+
+    @transport.event_handler("on_dialin_connected")
+    async def answered(transport, data):
+        logger.info("SIP ANSWERED – RTP media received")
+
+    @transport.event_handler("on_call_quality_stats")
+    async def quality(transport, stats):
+        logger.info("SIP RTP QUALITY: {}", stats)
+
+    @transport.event_handler("on_dialin_warning")
+    async def warning(transport, data):
+        logger.warning("SIP MEDIA WARNING: {}", data.get("errorMsg", "unknown") if isinstance(data, dict) else data)
+
+    @transport.event_handler("on_error")
+    async def error(transport, error):
+        logger.error("SIP ERROR: {}", error)
+
+    @transport.event_handler("on_dialin_stopped")
+    async def stopped(transport, data):
+        logger.info("SIP HANGUP: reason={}", data.get("reason", "unknown") if isinstance(data, dict) else data)
+
     @transport.event_handler("on_client_connected")
     async def connected(transport, client):
-        logger.info("SIP call connected – starting Gemini session")
+        nonlocal call_started
+        call_started = time.monotonic()
+        logger.info("SIP call connected – requesting Gemini greeting; model={} voice={}", CONFIG["gemini"].get("model") or "Pipecat default", CONFIG["gemini"].get("voice", "Kore"))
         context.add_message({
             "role": "developer",
             "content": "Begrüße den Anrufer kurz und freundlich auf Deutsch.",
@@ -127,7 +171,7 @@ async def bot(args: RunnerArguments):
 
     @transport.event_handler("on_client_disconnected")
     async def disconnected(transport, client):
-        logger.info("SIP call ended")
+        logger.info("SIP call ended; duration={}s", round(time.monotonic() - call_started, 1) if call_started is not None else "unknown")
         await runner.cancel()
 
     @transport.event_handler("on_dialin_error")
@@ -135,7 +179,12 @@ async def bot(args: RunnerArguments):
         logger.error("Incoming SIP call error: {}", data.get("errorMsg", "unknown"))
         await runner.cancel()
 
-    await runner.run()
+    logger.info("SIP pipeline starting")
+    try:
+        await runner.run()
+    finally:
+        logger.info("SIP pipeline stopped")
+        logger.complete()
 
 
 if __name__ == "__main__":
