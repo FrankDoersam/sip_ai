@@ -1,63 +1,68 @@
 # sip_ai – FRITZ!Box 7590 AX + Pipecat + Gemini Live
 
-Schlanker SIP-Telefonassistent ohne Asterisk, LiveKit, Browser-Dashboard oder eigene SIP/RTP-Implementierung.
+Minimaler SIP-Telefonassistent mit nativem Pipecat/Baresip und Google Gemini Live.
+Kein Asterisk, LiveKit, Dashboard und keine eigene SIP/RTP-Implementierung.
 
-**Status:** Implementierungsbasis / noch **nicht** an einer echten FRITZ!Box 7590 AX getestet. Native G.722-Verfügbarkeit, Modelle und Docker-Wheel-Kompatibilität müssen im Zielsystem überprüft werden.
+**Entwicklungsstand:** Docker-Image wird per GitHub Actions gebaut. Echtes SIP REGISTER, Codec-Aushandlung (insbesondere G.722), ankommende Anrufe und Gemini-Sprachqualität sind auf deiner FRITZ!Box noch nicht praktisch nachgewiesen.
 
-## Voraussetzungen
-- Linux-Docker-Host im selben LAN wie die FRITZ!Box (Docker Host Networking).
-- FRITZ!Box 7590 AX: **Telefonie → Telefoniegeräte → Neues Gerät → Telefon (mit und ohne Anrufbeantworter) → LAN/WLAN (IP-Telefon)**. Eingehende Rufnummer zuordnen und Benutzername/Passwort notieren. Typisch ist eine Kennung wie **620**; tatsächlichen Wert aus der Box übernehmen.
-- Google AI Studio API-Key mit Gemini-Live-Zugriff. Die ChatGPT- oder Gemini-Web-Abos decken API-Kosten nicht ab.
-- Die Box muss vom Docker-Host unter ihrer tatsächlichen LAN-IP erreichbar sein.
+## Installation auf Synology per SSH – ohne lokalen Docker-Build
 
-## Einrichtung
-```bash
-git clone https://github.com/FrankDoersam/sip_ai.git
-cd sip_ai
-cp config/config.example.json config/config.json
-# config/config.json bearbeiten: sip.host / username / password / gemini.api_key
-chmod 600 config/config.json
-mkdir -p logs
-docker compose up -d --build
-docker compose logs -f
+Voraussetzungen: Synology mit **Container Manager**, SSH-Zugang, 64-Bit-CPU (x86-64 oder ARM64), Zugriff auf die FRITZ!Box im selben LAN. Für die Portkonfiguration nutzt der Container Host-Networking.
+
+**Einmalig auf der Synology über SSH als Admin:**
+
+```sh
+sudo -i
+curl -fsSL https://raw.githubusercontent.com/FrankDoersam/sip_ai/main/install-synology.sh | sh
 ```
 
-**Achtung:** Im öffentlichen GitHub-Repository niemals reale Zugangsdaten eintragen oder committen. `config/config.json` ist in `.gitignore` und `.dockerignore` ausgeschlossen und wird nur als lokales, read-only Volume eingebunden. Für Produktion idealerweise Docker Secrets / Secret Store statt Klartext nutzen.
+Der erste Aufruf erstellt `/volume1/docker/Agent-SIP/config/config.json` und beendet sich vor dem Start, damit du **nur auf deiner Synology** folgende Werte einträgst: SIP-Registrar-IP, SIP-Benutzername, SIP-Passwort, Gemini-API-Key. Mit File Station oder SSH-Editor bearbeiten. Standard-IP der FRITZ!Box ist häufig `192.168.178.1`.
 
-## Konfigurationsdateien
-- `config/config.json` – lokal, nicht im Git (SIP/IP/User/Passwort, Gemini API-Key, Stimme, Modell, Codecs).
-- `config/config.example.json` – öffentliche Vorlage mit Platzhaltern.
-- `config/system_prompt.txt` – jederzeit editierbarer deutscher Systemprompt.
-- `logs/sip-ai.log` – persistente rotierende Textlogs. Keine vollständigen SIP-Traces standardmäßig: diese könnten Authentifizierungsinformationen enthalten.
+**Danach erneut denselben Befehl ausführen:** Das veröffentlichte Image wird von `ghcr.io/frankdoersam/sip_ai:latest` gezogen und gestartet. Kein Git-Clone, kein Build auf der NAS.
 
-Die Umgebungsvariablen werden aus der JSON-Datei **vor** Initialisierung des Pipecat-Runners erzeugt.
+**Updates:** Den Befehl jederzeit wiederholen. Die lokale JSON und deine Logs bleiben erhalten.
 
-## HD-Audio
-Die Codec-Reihenfolge ist G.722, dann PCMA, dann PCMU. Sie wird über das offiziell unterstützte `SIP_AUDIO_CODECS` weitergegeben. Falls die installierte baresip-Version G.722 nicht enthält, ist ein Fallback oder alternativer baresip-Build nötig. G.722 ist im SDP als 8000 signalisiert, obwohl 16 kHz Audio dekodiert wird. Die exakten Codec-Strings im JSON sind Zielwerte und sollten anhand der tatsächlichen `baresip-python`-Installation geprüft werden.
+Für Synology mit curl ohne Zertifikatsprüfung bitte **nicht** `-k` verwenden. Alternativ Skript erst lokal herunterladen, prüfen und dann mit `sh install-synology.sh` starten:
 
-Gemini Live benötigt PCM in 16 kHz Eingang und liefert typischerweise 24 kHz Ausgabe; Pipecat resampelt zum SIP-Codec. 24 kHz generierte Sprache lässt sich auf einer 16-kHz-G.722-Strecke nicht mit 24 kHz Bandbreite übertragen.
-
-### Gesprächsannahme / Laufzeit
-Startet über Pipecat `-t sip -d` für direkte Registrierung und automatisch beantwortete eingehende Gespräche. Der zugrunde liegende offizielle **Dial-in-Beispielbot ist ein One-Call-Runner**. Der Container kann durch `restart: unless-stopped` neu starten; automatischer sauberer Betrieb über mehrere Gespräche, parallele Anrufe und Registrierung über Netzwerkausfälle hinweg ist noch nicht getestet. Der erste Funktionscheck ist die SIP-Registrierung mit einem anschließenden Anruf und einem zweiten Anruf nach dem Hangup.
-
-## Logs
-```bash
-docker compose logs -f
-tail -f logs/sip-ai.log
+```sh
+curl -fSL https://raw.githubusercontent.com/FrankDoersam/sip_ai/main/install-synology.sh -o install-synology.sh
+less install-synology.sh
+sudo sh install-synology.sh
 ```
-Logrotation 10 MB, Aufbewahrung 7 Tage; über JSON änderbar. Keine Audioaufzeichnung.
 
-## Troubleshooting
-- **403/401:** SIP-Gerätezugang in FRITZ!Box, Login und Kennwort kontrollieren.
-- **Kein eingehender Anruf:** Zugeordnete Rufnummer in FRITZ!Box prüfen.
-- **Kein Ton:** Host-Netzwerk, lokale Firewall, Codec-Aushandlung, RTP-Portbereich und `SIP_AUDIO_CODECS` prüfen.
-- **G.722 nicht verfügbar:** G.722 testweise aus der Codec-Liste entfernen, PCMA probieren, dann nativen Codec-Build untersuchen.
-- **Langsame Antwort:** Gemini-Modell/Google-Kontingent und LAN-Verzögerung prüfen.
+**Wichtig: GHCR-Paket-Sichtbarkeit**: Bei öffentlichem Repository ist das Docker-Paket nicht automatisch öffentlich. Unter GitHub → Packages → `sip_ai` → Package Settings → Change visibility auf **Public** stellen. Falls du es privat lassen möchtest, auf der Synology `docker login ghcr.io` mit einem Token mit `read:packages` nutzen.
 
-## Referenzen
-- [Offizielles Pipecat SIP Dial-in-Beispiel](https://github.com/pipecat-ai/pipecat-examples/tree/main/sip/dial-in)
-- [Gemini Live in Pipecat](https://docs.pipecat.ai/pipecat/features/gemini-live)
-- [Pipecat Releases](https://github.com/pipecat-ai/pipecat/releases)
+## Konfiguration und Logs
 
-## Lizenzhinweis
-Dieses Projekt verwendet Pipecat mit BSD-2-Clause-Lizenz. Für native Bibliotheken gelten deren jeweilige Lizenzen.
+- `/volume1/docker/Agent-SIP/config/config.json` – lokal, Klartext, mit `chmod 600` schützen.
+- `/volume1/docker/Agent-SIP/config/system_prompt.txt` – deutsche Aussprache und Fachwörter.
+- `/volume1/docker/Agent-SIP/logs/sip-ai.log` – rotierende Logdatei; `docker logs -f sip-ai` für Container-Logs.
+
+**Keine Zugangsdaten ins öffentliche GitHub-Repository committen.** Die echte JSON-Konfiguration bleibt lokal.
+
+## Welche Container-Architektur wird gebaut?
+
+GitHub Actions erzeugt unter `main` ein Multi-Plattform-Image für `linux/amd64` und `linux/arm64` und veröffentlicht es als `ghcr.io/frankdoersam/sip_ai:latest` sowie mit Commit-SHA-Tag. Pull Requests werden nur gebaut, nicht veröffentlicht.
+
+## FRITZ!Box-Einstellungen
+
+FRITZ!Box → **Telefonie → Telefoniegeräte → Neues Gerät → IP-Telefon (LAN/WLAN)**. Eingehende Rufnummer zuordnen. SIP-Benutzername und SIP-Passwort in der JSON eintragen. Im LAN STUN deaktiviert; G.722 bevorzugt, PCMA/PCMU Fallback. Tatsächlicher G.722-Support des in Pipecat gebündelten Baresip ist noch zu testen.
+
+## Laufzeit und Teststatus
+
+Der offizielle Pipecat-SIP-Dial-in-Runner ist zunächst auf einen Anruf pro Sitzung ausgerichtet. Docker startet den Container nach normalem Ende möglicherweise nicht immer neu; für mehrere aufeinanderfolgende Gespräche muss ein Dauer-Runner noch getestet bzw. ergänzt werden. Ein erfolgreicher GitHub-Actions-Build ist **kein Beweis** für vollständige Funktion an der FRITZ!Box.
+
+## Fehlerbehebung
+
+```sh
+docker logs --tail 200 sip-ai
+docker image ls | grep sip_ai
+docker ps --filter name=sip-ai
+```
+
+Wenn `docker compose` auf der Synology fehlt, Container Manager / Compose-Plugin aktualisieren.
+
+## Quellen
+
+- [Pipecat SIP Dial-in-Beispiel](https://github.com/pipecat-ai/pipecat-examples/tree/main/sip/dial-in)
+- [Gemini Live Pipecat](https://docs.pipecat.ai/pipecat/features/gemini-live)
