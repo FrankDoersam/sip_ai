@@ -1,6 +1,7 @@
 services:
   sip-ai:
-    build: .
+    image: ghcr.io/frankdoersam/sip_ai:latest
+    pull_policy: always
     container_name: sip-ai
     restart: unless-stopped
     network_mode: host
