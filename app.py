@@ -91,6 +91,8 @@ def system_prompt():
     return path.read_text(encoding="utf-8").strip() + chr(10) + (
         "Du bist die Telefonannahme der Grundstücksgemeinschaft Dörsam. "
         "Die erste Ansage muss exakt dem vorgegebenen Begrüßungstext entsprechen. "
+         "Sprich warm, natürlich und flüssig auf Hochdeutsch, mit normalem Gesprächstempo und natürlichen Satzpausen. "
+        "Keine übertriebene Artikulation oder künstlich gedehnte Silben. "
         "Keine zusätzlichen Worte vor oder nach der Ansage. Danach warte auf den Anrufer. "
         "Erfinde keine bestätigte Speicherung oder Weiterleitung von Nachrichten."
     )
@@ -109,7 +111,7 @@ async def bot(args: RunnerArguments, stop_event=None, previous_end=None):
         )},
     )
     settings_args = {
-        "voice": CONFIG["gemini"].get("voice", "Kore"),
+        "voice": CONFIG["gemini"].get("voice", "Sulafat"),
         "system_instruction": system_prompt(),
     }
     if CONFIG["gemini"].get("model"):
@@ -184,7 +186,12 @@ async def bot(args: RunnerArguments, stop_event=None, previous_end=None):
     async def connected(transport, client):
         nonlocal call_started
         call_started = time.monotonic()
-        logger.info("SIP call connected – requesting Gemini greeting; model={} voice={}", CONFIG["gemini"].get("model") or "Pipecat default", CONFIG["gemini"].get("voice", "Kore"))
+        logger.info("SIP call connected – requesting Gemini greeting; model={} voice={}", CONFIG["gemini"].get("model") or "Pipecat default", CONFIG["gemini"].get("voice", "Sulafat"))
+        delay = max(0, min(2000, int(AGENT.get("greeting_delay_ms", 350))))
+        logger.info("SIP greeting audio warmup: {} ms", delay)
+        await asyncio.sleep(delay / 1000)
+        if call_ended is not None or (stop_event is not None and stop_event.is_set()):
+            return
         context.add_message({
             "role": "developer",
             "content": "Sprich jetzt ausschließlich diesen Text wortgetreu auf Deutsch, ohne Zusätze. Danach warte: " + GREETING,
