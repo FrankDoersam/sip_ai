@@ -16,16 +16,14 @@
   },
   "gemini": {
     "api_key": "GOOGLE_API_KEY",
-    "model": "gemini-live-1",
-    "voice": "Sulafat"
+    "model": "",
+    "voice": "Kore"
   },
   "agent": {
     "system_prompt_file": "config/system_prompt.txt",
     "log_level": "INFO",
     "native_log_level": "warning",
     "log_rotation": "10 MB",
-    "log_retention": "7 days",
-    "greeting_delay_ms": 500,
-    "greeting_preroll_ms": 200
+    "log_retention": "7 days"
   }
 }

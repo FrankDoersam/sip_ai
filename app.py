@@ -1,7 +1,5 @@
 """FRITZ!Box SIP to Gemini Live using native Pipecat/baresip (no custom RTP)."""
-import asyncio
 import json
-import signal
 import os
 import sys
 import time
@@ -71,7 +69,7 @@ configure_logging()
 logger.info("SIP agent boot: registrar={} username={} (secrets hidden)",
             CONFIG["sip"]["host"], CONFIG["sip"]["username"])
 
-from pipecat.frames.frames import LLMRunFrame, OutputAudioRawFrame
+from pipecat.frames.frames import LLMRunFrame
 from pipecat.pipeline.pipeline import Pipeline
 from pipecat.pipeline.worker import PipelineWorker, ProcessorUnusablePolicy
 from pipecat.processors.aggregators.llm_context import LLMContext
@@ -83,22 +81,12 @@ from pipecat.transports.sip.transport import SIPParams
 from pipecat.workers.runner import WorkerRunner
 
 
-GREETING = "Willkommen bei der Grundstücksgemeinschaft Dörsam. Wie kann ich Ihnen helfen? Wir notieren den Grund Ihres Anrufs und rufen Sie zu einem späteren Zeitpunkt zurück."
-
-
 def system_prompt():
     path = ROOT / AGENT.get("system_prompt_file", "config/system_prompt.txt")
-    return path.read_text(encoding="utf-8").strip() + chr(10) + (
-        "Du bist die Telefonannahme der Grundstücksgemeinschaft Dörsam. "
-        "Die erste Ansage muss exakt dem vorgegebenen Begrüßungstext entsprechen. "
-         "Sprich warm, natürlich und flüssig auf Hochdeutsch, mit normalem Gesprächstempo und natürlichen Satzpausen. "
-        "Keine übertriebene Artikulation oder künstlich gedehnte Silben. "
-        "Keine zusätzlichen Worte vor oder nach der Ansage. Danach warte auf den Anrufer. "
-        "Erfinde keine bestätigte Speicherung oder Weiterleitung von Nachrichten."
-    )
+    return path.read_text(encoding="utf-8").strip()
 
 
-async def bot(args: RunnerArguments, stop_event=None, previous_end=None):
+async def bot(args: RunnerArguments):
     configure_logging()
     logger.info("SIP REGISTER starting: {}@{} transport={}", CONFIG["sip"]["username"], CONFIG["sip"]["host"], CONFIG["sip"].get("transport", "udp"))
     transport = await create_transport(
@@ -106,12 +94,12 @@ async def bot(args: RunnerArguments, stop_event=None, previous_end=None):
         {"sip": lambda: SIPParams(
             audio_in_enabled=True,
             audio_out_enabled=True,
-            audio_out_sample_rate=24000,
+            audio_out_sample_rate=16000,
             auto_answer=True,
         )},
     )
     settings_args = {
-        "voice": CONFIG["gemini"].get("voice", "Sulafat"),
+        "voice": CONFIG["gemini"].get("voice", "Kore"),
         "system_instruction": system_prompt(),
     }
     if CONFIG["gemini"].get("model"):
@@ -138,15 +126,10 @@ async def bot(args: RunnerArguments, stop_event=None, previous_end=None):
     await runner.add_workers(worker)
 
     call_started = None
-    call_ended = None
-    registration_started = time.monotonic()
 
     @transport.event_handler("on_dialin_ready")
     async def registered(transport, aor):
-        logger.info("SIP REGISTER OK – authentication successful; waiting for calls: {} (pipeline preparation + registration {:.2f}s)", aor, time.monotonic() - registration_started)
-
-        if previous_end is not None:
-            logger.info("SIP REARM TIME: {:.3f}s since previous hangup", time.monotonic() - previous_end)
+        logger.info("SIP REGISTER OK – authentication successful; waiting for calls: {}", aor)
 
     @transport.event_handler("on_call_state_updated")
     async def call_state(transport, state):
@@ -157,10 +140,7 @@ async def bot(args: RunnerArguments, stop_event=None, previous_end=None):
 
     @transport.event_handler("on_dialin_connected")
     async def answered(transport, data):
-        logger.info("SIP INCOMING CALL ANSWERED – RTP media received")
-        info = transport.connection.audio_info()
-        if info is not None:
-            logger.info("SIP negotiated audio: {}", info)
+        logger.info("SIP ANSWERED – RTP media received")
 
     @transport.event_handler("on_call_quality_stats")
     async def quality(transport, stats):
@@ -176,41 +156,21 @@ async def bot(args: RunnerArguments, stop_event=None, previous_end=None):
 
     @transport.event_handler("on_dialin_stopped")
     async def stopped(transport, data):
-        reason = data.get("reason", "unknown") if isinstance(data, dict) else str(data)
-        if "cause=16" in reason:
-            logger.info("SIP HANGUP: normal call clearing (Q.850 cause 16)")
-        else:
-            logger.info("SIP HANGUP: reason={}", reason)
+        logger.info("SIP HANGUP: reason={}", data.get("reason", "unknown") if isinstance(data, dict) else data)
 
     @transport.event_handler("on_client_connected")
     async def connected(transport, client):
         nonlocal call_started
         call_started = time.monotonic()
-        logger.info("SIP call connected – requesting Gemini greeting; model={} voice={}", CONFIG["gemini"].get("model") or "Pipecat default", CONFIG["gemini"].get("voice", "Sulafat"))
-        delay = max(0, min(2000, int(AGENT.get("greeting_delay_ms", 500))))
-        pre_roll = max(0, min(1000, int(AGENT.get("greeting_preroll_ms", 200))))
-        logger.info("SIP greeting audio warmup: {} ms wait, {} ms PCM silence", delay, pre_roll)
-        await asyncio.sleep(delay / 1000)
-        if call_ended is not None or (stop_event is not None and stop_event.is_set()):
-            return
-        if pre_roll:
-            await transport.output().send_audio(OutputAudioRawFrame(
-                audio=bytes(24000 * 2 * pre_roll // 1000),
-                sample_rate=24000, num_channels=1,
-            ))
-            await asyncio.sleep(pre_roll / 1000)
-        if call_ended is not None or (stop_event is not None and stop_event.is_set()):
-            return
+        logger.info("SIP call connected – requesting Gemini greeting; model={} voice={}", CONFIG["gemini"].get("model") or "Pipecat default", CONFIG["gemini"].get("voice", "Kore"))
         context.add_message({
             "role": "developer",
-            "content": "Sprich jetzt ausschließlich diesen Text wortgetreu auf Deutsch, ohne Zusätze. Danach warte: " + GREETING,
+            "content": "Begrüße den Anrufer kurz und freundlich auf Deutsch.",
         })
         await worker.queue_frames([LLMRunFrame()])
 
     @transport.event_handler("on_client_disconnected")
     async def disconnected(transport, client):
-        nonlocal call_ended
-        call_ended = time.monotonic()
         logger.info("SIP call ended; duration={}s", round(time.monotonic() - call_started, 1) if call_started is not None else "unknown")
         await runner.cancel()
 
@@ -220,54 +180,13 @@ async def bot(args: RunnerArguments, stop_event=None, previous_end=None):
         await runner.cancel()
 
     logger.info("SIP pipeline starting")
-    async def stop_when_requested():
-        await stop_event.wait()
-        await runner.cancel()
-
-    stopper = asyncio.create_task(stop_when_requested()) if stop_event is not None else None
     try:
         await runner.run()
     finally:
-        if stopper is not None:
-            stopper.cancel()
-            await asyncio.gather(stopper, return_exceptions=True)
         logger.info("SIP pipeline stopped")
-        await logger.complete()
-    return call_ended
-
-
-async def serve():
-    from pipecat.runner.sip import SIPClientConfig, sip_runner_arguments
-
-    stop = asyncio.Event()
-    loop = asyncio.get_running_loop()
-    for sig in (signal.SIGINT, signal.SIGTERM):
-        loop.add_signal_handler(sig, stop.set)
-    account = SIPClientConfig(
-        user=os.environ["SIP_USER"], password=os.environ["SIP_PASS"],
-        domain=os.environ["SIP_DOMAIN"], transport=os.environ["SIP_TRANSPORT"],
-    )
-    previous_end = None
-    while not stop.is_set():
-        args = sip_runner_arguments(account)
-        args.handle_sigint = False
-        args.handle_sigterm = False
-        args.pipeline_idle_timeout_secs = None
-        try:
-            previous_end = await bot(args, stop, previous_end)
-            delay = 0 if previous_end is not None else 2
-        except Exception as exc:
-            logger.error("SIP session failed: {}; retrying in 3s", type(exc).__name__)
-            previous_end = None
-            delay = 3
-        if delay and not stop.is_set():
-            try:
-                await asyncio.wait_for(stop.wait(), timeout=delay)
-            except asyncio.TimeoutError:
-                pass
-    logger.info("SIP service stopped")
-    await logger.complete()
+        logger.complete()
 
 
 if __name__ == "__main__":
-    asyncio.run(serve())
+    from pipecat.runner.run import main
+    main()
